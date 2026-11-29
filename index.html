@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 额度管家</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --card2:#22262f; --text:#e8eaf0; --muted:#9aa3b2;
+    --accent:#7c6cff; --warn:#f5a524; --danger:#f31260; --ok:#17c964; --line:#2c313d; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    max-width:860px; margin:0 auto; padding:24px 16px 64px; }
+  h1 { font-size:24px; margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:16px; }
+  .banner { background:linear-gradient(135deg,#2b2350,#1a2a4a); border:1px solid #3d3480; border-radius:12px;
+    padding:14px 16px; margin-bottom:20px; font-size:14px; line-height:1.7; }
+  .banner b { color:#c9b8ff; }
+  .group-title { font-size:15px; color:var(--muted); margin:20px 0 10px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:12px; }
+  .card-top { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; }
+  .card h2 { font-size:16px; }
+  .tag { font-size:11px; padding:2px 8px; border-radius:99px; white-space:nowrap; }
+  .tag-official { background:#173a2a; color:#5eeaa0; }
+  .tag-third { background:#4a2c10; color:#ffb648; }
+  .tag-daily { background:#1d3557; color:#7fb3ff; }
+  .nums { display:flex; gap:16px; margin:12px 0 8px; flex-wrap:wrap; font-size:13px; }
+  .nums b { font-size:17px; }
+  .nums span { color:var(--muted); display:block; font-size:11px; }
+  .bar { height:8px; background:var(--card2); border-radius:99px; overflow:hidden; margin:6px 0 10px; }
+  .bar > div { height:100%; background:var(--accent); border-radius:99px; }
+  .bar.low > div { background:var(--warn); }
+  .meta { font-size:13px; color:var(--muted); line-height:1.8; }
+  .meta .hot { color:var(--warn); }
+  .meta .bad { color:var(--danger); }
+  .actions { margin-top:10px; display:flex; gap:8px; }
+  button { background:var(--card2); color:var(--text); border:1px solid var(--line); border-radius:8px;
+    padding:6px 12px; font-size:13px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .toolbar { display:flex; gap:8px; margin-top:24px; flex-wrap:wrap; }
+  form { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px;
+    margin-top:16px; display:none; }
+  form.open { display:block; }
+  form label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  form input, form select { width:100%; background:var(--card2); color:var(--text); border:1px solid var(--line);
+    border-radius:8px; padding:8px 10px; font-size:14px; }
+  form .row { display:flex; gap:10px; } form .row > div { flex:1; }
+  .note { font-size:12px; color:var(--muted); margin-top:16px; line-height:1.7; }
+  .empty { color:var(--muted); font-size:13px; padding:8px 0; }
+</style>
+</head>
+<body>
+<h1>🐾 AI 额度管家</h1>
+<p class="sub">单文件 · 数据只存本机 localStorage · 不保存任何 API Key</p>
+<div class="banner" id="banner"></div>
+
+<div class="group-title">📌 建议消耗顺序（不稳定的先用，其次按最近到期 / 重置排）</div>
+<div id="main-list"></div>
+
+<div class="group-title">🔁 每日重置（单独成组）</div>
+<div id="daily-list"></div>
+
+<div class="toolbar">
+  <button class="primary" id="btn-add">＋ 新增额度</button>
+  <button id="btn-export">导出 JSON</button>
+  <button id="btn-import">导入 JSON</button>
+  <input type="file" id="file-import" accept=".json,application/json" hidden>
+  <button id="btn-reset">恢复预置数据</button>
+</div>
+
+<form id="editor">
+  <h3 id="editor-title">新增额度</h3>
+  <input type="hidden" id="f-id">
+  <label>名称</label><input id="f-name" required placeholder="如：Kiro Pro 月度额度">
+  <div class="row">
+    <div><label>来源</label>
+      <select id="f-source"><option value="official">官方</option><option value="third">第三方中转</option></select></div>
+    <div><label>单位</label><input id="f-unit" value="积分" placeholder="积分 或 $"></div>
+  </div>
+  <div class="row">
+    <div><label>总额（留空 = 未知）</label><input id="f-total" type="number" min="0" step="any" placeholder="如 649"></div>
+    <div><label>已用</label><input id="f-used" type="number" min="0" step="any" value="0"></div>
+  </div>
+  <div class="row">
+    <div><label>到期 / 重置类型</label>
+      <select id="f-kind">
+        <option value="expiry">过期时间</option>
+        <option value="monthly">每月重置（每月 1 日）</option>
+        <option value="daily">每日重置</option>
+        <option value="none">未知 / 无</option>
+      </select></div>
+    <div><label>过期时间（选“过期时间”时填）</label><input id="f-expiry" type="datetime-local"></div>
+  </div>
+  <label>备注</label><input id="f-note" placeholder="如：不稳定，优先消耗">
+  <div class="actions" style="margin-top:14px">
+    <button type="submit" class="primary">保存</button>
+    <button type="button" id="btn-cancel">取消</button>
+  </div>
+</form>
+
+<p class="note">数据说明：Kiroween 已用 76.16 为 2026-11-13 下午用量页截图时的数字，Kiro 如继续跑会变化，在页面上点“编辑”改一下就行；
+TG 的 5000 美元已用未知、按 0 计；Trial 的过期时间没有可靠来源，页面上标为“未知”，确认后点“编辑”补上。</p>
+
+<script>
+"use strict";
+var KEY = "ai-quota-manager-v1";
+var PRESET = [
+  { id:"tg", name:"TG 第三方 GPT 额度（GPT 6.1 sol）", source:"third", unit:"$",
+    total:5000, used:0, kind:"none", expiry:null,
+    note:"不稳定，优先消耗；只做日常杂活，别喂账号、隐私、重要文档" },
+  { id:"pro", name:"Kiro Pro 月度额度", source:"official", unit:"积分",
+    total:649, used:165.67, kind:"monthly", expiry:null, note:"每月 1 日重置" },
+  { id:"kiroween", name:"Kiro Kiroween 活动积分", source:"official", unit:"积分",
+    total:4000, used:76.16, kind:"expiry", expiry:"2027-01-01T07:59:00+00:00",
+    note:"2026-12-31 23:59 美国太平洋时间过期；名义上仅限黑客松参赛项目" },
+  { id:"trial", name:"Kiro Trial 赠送", source:"official", unit:"积分",
+    total:500, used:0, kind:"none", expiry:null, note:"过期时间未确认，点“编辑”补上" },
+  { id:"amd", name:"AMD TokenLab", source:"official", unit:"额度",
+    total:null, used:null, kind:"daily", expiry:null, note:"每日额度制，每天重置；状态：待接入" }
+];
+function load() {
+  try { var raw = localStorage.getItem(KEY); if (raw) return JSON.parse(raw); } catch (e) {}
+  return JSON.parse(JSON.stringify(PRESET));
+}
+function save(items) { localStorage.setItem(KEY, JSON.stringify(items)); }
+var items = load();
+
+function fmt(n) { return (n === null || n === undefined || isNaN(n)) ? "—" : Number(n).toLocaleString("zh-CN"); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+  return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]; }); }
+function nextDeadline(it) {
+  if (it.kind === "daily") { var d = new Date(); d.setHours(24, 0, 0, 0); return d.getTime(); }
+  if (it.kind === "monthly") { var n = new Date(); return new Date(n.getFullYear(), n.getMonth() + 1, 1).getTime(); }
+  if (it.kind === "expiry" && it.expiry) return new Date(it.expiry).getTime();
+  return Infinity;
+}
+function countdown(ms) {
+  if (!isFinite(ms)) return "未知";
+  var s = Math.max(0, Math.floor(ms / 1000));
+  var d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), sec = s % 60;
+  if (d > 0) return d + " 天 " + h + " 小时";
+  return h + " 小时 " + m + " 分 " + sec + " 秒";
+}
+function deadlineText(it) {
+  if (it.kind === "daily") return "今日剩余 " + countdown(nextDeadline(it) - Date.now()) + " 后重置";
+  if (it.kind === "monthly") return "距下次重置（" + new Date(nextDeadline(it)).toLocaleDateString("zh-CN") + "）还剩 " + countdown(nextDeadline(it) - Date.now());
+  if (it.kind === "expiry" && it.expiry) {
+    var t = new Date(it.expiry);
+    var bj = new Intl.DateTimeFormat("zh-CN", { timeZone:"Asia/Shanghai", dateStyle:"medium", timeStyle:"short" }).format(t);
+    var pt = new Intl.DateTimeFormat("zh-CN", { timeZone:"America/Los_Angeles", dateStyle:"medium", timeStyle:"short" }).format(t);
+    var left = countdown(t.getTime() - Date.now());
+    var cls = (t.getTime() - Date.now()) < 30 * 864e5 ? "hot" : "";
+    return "过期：北京时间 " + bj + "（太平洋 " + pt + "）· 还剩 <span class=\"" + cls + "\">" + left + "</span>";
+  }
+  return "过期时间未知";
+}
+function sortedMain(list) {
+  return list.slice().sort(function (a, b) {
+    var pa = a.source === "third" ? 0 : 1, pb = b.source === "third" ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    return nextDeadline(a) - nextDeadline(b);
+  });
+}
+function card(it) {
+  var remain = (it.total != null && it.used != null) ? it.total - it.used : null;
+  var pct = (it.total != null && it.total > 0 && remain != null) ? Math.max(0, Math.min(100, remain / it.total * 100)) : null;
+  var tag = it.source === "third"
+    ? '<span class="tag tag-third">第三方中转 · 不稳定</span>'
+    : (it.kind === "daily" ? '<span class="tag tag-daily">每日重置</span>' : '<span class="tag tag-official">官方</span>');
+  var nums = (it.total != null)
+    ? '<div class="nums"><div><span>总额</span><b>' + fmt(it.total) + " " + esc(it.unit) + '</b></div><div><span>已用</span><b>' + fmt(it.used) + " " + esc(it.unit) + '</b></div><div><span>剩余</span><b>' + fmt(remain) + " " + esc(it.unit) + "</b></div></div>"
+    : '<div class="nums"><div><span>额度</span><b>每日制 · 总额未知</b></div></div>';
+  var bar = pct != null ? '<div class="bar' + (pct < 25 ? " low" : "") + '"><div style="width:' + pct + '%"></div></div>' : "";
+  return '<div class="card"><div class="card-top"><h2>' + esc(it.name) + "</h2>" + tag + "</div>"
+    + nums + bar
+    + '<div class="meta">' + deadlineText(it) + (it.note ? "<br>备注：" + esc(it.note) : "") + "</div>"
+    + '<div class="actions"><button data-edit="' + it.id + '">编辑</button><button data-del="' + it.id + '">删除</button></div></div>';
+}
+function render() {
+  var now = Date.now();
+  var daily = items.filter(function (i) { return i.kind === "daily"; });
+  var main = sortedMain(items.filter(function (i) { return i.kind !== "daily"; }));
+  document.getElementById("main-list").innerHTML = main.length ? main.map(card).join("") : '<p class="empty">暂无额度，点击下方“新增额度”。</p>';
+  document.getElementById("daily-list").innerHTML = daily.length ? daily.map(card).join("") : '<p class="empty">暂无每日重置额度。</p>';
+  var kw = items.find(function (i) { return i.id === "kiroween"; });
+  var kwLeft = kw && kw.expiry ? countdown(new Date(kw.expiry).getTime() - now) : "未知";
+  document.getElementById("banner").innerHTML =
+    "💡 今日建议：<b>优先用 TG 的 5000 美元额度</b>（第三方中转不稳定，说没就没）；" +
+    "Kiro Pro 月度额度 12 月 1 日重置；" +
+    "Kiroween 4000 积分还剩 <b>" + kwLeft + "</b>，2026-12-31 太平洋时间过期，别等到最后一刻。";
+  document.querySelectorAll("[data-edit]").forEach(function (b) { b.onclick = function () { openEditor(b.getAttribute("data-edit")); }; });
+  document.querySelectorAll("[data-del]").forEach(function (b) { b.onclick = function () {
+    if (confirm("确定删除这条额度吗？")) { items = items.filter(function (i) { return i.id !== b.getAttribute("data-del"); }); save(items); render(); }
+  }; });
+}
+function openEditor(id) {
+  var it = id ? items.find(function (i) { return i.id === id; }) : null;
+  document.getElementById("editor-title").textContent = it ? "编辑额度" : "新增额度";
+  document.getElementById("f-id").value = it ? it.id : "";
+  document.getElementById("f-name").value = it ? it.name : "";
+  document.getElementById("f-source").value = it ? it.source : "official";
+  document.getElementById("f-unit").value = it ? it.unit : "积分";
+  document.getElementById("f-total").value = it && it.total != null ? it.total : "";
+  document.getElementById("f-used").value = it && it.used != null ? it.used : 0;
+  document.getElementById("f-kind").value = it ? it.kind : "expiry";
+  document.getElementById("f-expiry").value = (it && it.expiry) ? toLocalInput(new Date(it.expiry)) : "";
+  document.getElementById("f-note").value = it ? (it.note || "") : "";
+  document.getElementById("editor").classList.add("open");
+  document.getElementById("editor").scrollIntoView({ behavior:"smooth" });
+}
+function toLocalInput(d) {
+  var p = function (n) { return String(n).padStart(2, "0"); };
+  return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+document.getElementById("btn-add").onclick = function () { openEditor(null); };
+document.getElementById("btn-cancel").onclick = function () { document.getElementById("editor").classList.remove("open"); };
+document.getElementById("editor").onsubmit = function (e) {
+  e.preventDefault();
+  var id = document.getElementById("f-id").value || ("x" + Date.now().toString(36));
+  var total = document.getElementById("f-total").value;
+  var rec = {
+    id: id,
+    name: document.getElementById("f-name").value.trim(),
+    source: document.getElementById("f-source").value,
+    unit: document.getElementById("f-unit").value.trim() || "积分",
+    total: total === "" ? null : Number(total),
+    used: Number(document.getElementById("f-used").value) || 0,
+    kind: document.getElementById("f-kind").value,
+    expiry: null, note: document.getElementById("f-note").value.trim()
+  };
+  if (!rec.name) { alert("请填名称"); return; }
+  if (rec.kind === "expiry") {
+    var v = document.getElementById("f-expiry").value;
+    if (!v) { alert("过期时间类型需要填写过期时间"); return; }
+    rec.expiry = new Date(v).toISOString();
+  }
+  var i = items.findIndex(function (x) { return x.id === id; });
+  if (i >= 0) items[i] = rec; else items.push(rec);
+  save(items); render();
+  document.getElementById("editor").classList.remove("open");
+};
+document.getElementById("btn-export").onclick = function () {
+  var blob = new Blob([JSON.stringify(items, null, 2)], { type:"application/json" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob); a.download = "ai-quota-backup.json"; a.click();
+  URL.revokeObjectURL(a.href);
+};
+document.getElementById("btn-import").onclick = function () { document.getElementById("file-import").click(); };
+document.getElementById("file-import").onchange = function (e) {
+  var f = e.target.files[0]; if (!f) return;
+  var r = new FileReader();
+  r.onload = function () {
+    try { var data = JSON.parse(r.result); if (!Array.isArray(data)) throw new Error("not array");
+      items = data; save(items); render(); alert("导入成功"); }
+    catch (err) { alert("导入失败：文件不是有效的额度 JSON"); }
+  };
+  r.readAsText(f); e.target.value = "";
+};
+document.getElementById("btn-reset").onclick = function () {
+  if (confirm("恢复为预置数据？你在页面上改过的内容会被覆盖。")) {
+    items = JSON.parse(JSON.stringify(PRESET)); save(items); render();
+  }
+};
+render();
+setInterval(render, 1000);
+</script>
+</body>
+</html>
